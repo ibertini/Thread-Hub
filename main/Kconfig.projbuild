@@ -1,0 +1,132 @@
+menu "Thread-Hub Configuration"
+
+    menu "Wi-Fi & Network"
+        config HUB_WIFI_SSID
+            string "Default Wi-Fi SSID"
+            default ""
+            help
+                Default Wi-Fi SSID. Leave empty to start in SoftAP setup mode (ThreadHub-Setup)
+                or configure later through the built-in Web Portal.
+
+        config HUB_WIFI_PASSWORD
+            string "Default Wi-Fi Password"
+            default ""
+            help
+                Default Wi-Fi password.
+
+        config HUB_AP_SSID
+            string "Setup Access Point SSID"
+            default "ThreadHub-Setup"
+            help
+                SSID broadcast when no Wi-Fi credentials are stored or setup mode is triggered.
+
+        config HUB_MDNS_HOSTNAME
+            string "mDNS Hostname"
+            default "thread-hub"
+            help
+                mDNS hostname advertised on the LAN (e.g. thread-hub.local).
+
+        config HUB_TIMEZONE
+            string "POSIX Timezone String"
+            default "CET-1CEST,M3.5.0,M10.5.0/3"
+            help
+                POSIX timezone string (default Europe/Rome).
+    endmenu
+
+    menu "Thread / Matter Border Router"
+        config HUB_THREAD_AUTO_START
+            bool "Auto-start Thread Border Router on boot"
+            default y
+            help
+                Automatically initialize the OpenThread Border Router and attach/form a Thread network
+                once Wi-Fi is connected.
+
+        config HUB_THREAD_NETWORK_NAME
+            string "Default Thread Network Name"
+            default "ThreadHub-Mesh"
+            help
+                Network name used when forming a new Thread dataset.
+
+        config HUB_THREAD_CHANNEL
+            int "Default Thread IEEE 802.15.4 Channel (11-26)"
+            range 11 26
+            default 15
+            help
+                Default 2.4 GHz IEEE 802.15.4 channel for the Thread network.
+
+        config HUB_THREAD_PANID
+            hex "Default Thread PAN ID"
+            default 0x1234
+            help
+                Default 16-bit PAN ID when forming a new Thread dataset.
+    endmenu
+
+    menu "Weather (Open-Meteo)"
+        config HUB_WEATHER_CITY
+            string "Default City Name"
+            default "Milano"
+
+        config HUB_WEATHER_LAT
+            string "Default Latitude"
+            default "45.4642"
+
+        config HUB_WEATHER_LON
+            string "Default Longitude"
+            default "9.1900"
+
+        config HUB_WEATHER_INTERVAL_MIN
+            int "Weather Refresh Interval (minutes)"
+            range 5 120
+            default 15
+    endmenu
+
+    menu "Stock Markets (Yahoo Finance)"
+        config HUB_MARKETS_INTERVAL_MIN
+            int "Markets Refresh Interval (minutes)"
+            range 2 60
+            default 5
+    endmenu
+
+    menu "Smart Home Integrations (Optional)"
+        config HUB_HA_URL
+            string "Home Assistant Base URL"
+            default ""
+            help
+                Optional Home Assistant URL (e.g. http://192.168.1.50:8123). Can also be set via Web UI.
+
+        config HUB_HA_TOKEN
+            string "Home Assistant Long-Lived Access Token"
+            default ""
+
+        config HUB_MQTT_URI
+            string "MQTT Broker URI"
+            default ""
+            help
+                Optional MQTT broker URI (e.g. mqtt://192.168.1.50:1883). Can also be set via Web UI.
+
+        config HUB_MQTT_USER
+            string "MQTT Username"
+            default ""
+
+        config HUB_MQTT_PASS
+            string "MQTT Password"
+            default ""
+
+        config HUB_MQTT_PREFIX
+            string "MQTT Topic Prefix"
+            default "threadhub"
+    endmenu
+
+    menu "Display & Power"
+        config HUB_DEFAULT_BRIGHTNESS
+            int "Default AMOLED Brightness (%)"
+            range 10 100
+            default 85
+
+        config HUB_DIM_TIMEOUT_SEC
+            int "Auto-Dim Timeout (seconds, 0 = disabled)"
+            range 0 3600
+            default 120
+    endmenu
+
+endmenu

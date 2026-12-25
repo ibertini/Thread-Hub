@@ -1,0 +1,15 @@
+# ESP-IDF build outputs
+build/
+managed_components/
+components/gen_bmgr_codes/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+__pycache__/
+*.pyc
