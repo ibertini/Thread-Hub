@@ -24,7 +24,7 @@ static void brightness_slider_cb(lv_event_t *e)
     hub_bsp_set_brightness((uint8_t)v);
 
     if (code == LV_EVENT_RELEASED) {
-        hub_config_t cfg;
+        static hub_config_t cfg;
         hub_config_get(&cfg);
         cfg.brightness = (uint8_t)v;
         hub_bsp_set_power_policy(cfg.brightness, cfg.dim_timeout_sec);

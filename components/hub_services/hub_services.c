@@ -196,20 +196,22 @@ static void geocode_city_if_needed(hub_config_t *cfg, char *buf, size_t buf_size
     cJSON_Delete(root);
 }
 
+static hub_config_t s_svc_cfg;
+static hub_weather_data_t s_svc_wx;
+
 static void fetch_weather(char *buf, size_t buf_size)
 {
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    geocode_city_if_needed(&cfg, buf, buf_size);
+    hub_config_get(&s_svc_cfg);
+    geocode_city_if_needed(&s_svc_cfg, buf, buf_size);
 
-    if (cfg.weather_lat[0] == '\0' || cfg.weather_lon[0] == '\0') {
-        strlcpy(cfg.weather_lat, CONFIG_HUB_WEATHER_LAT, sizeof(cfg.weather_lat));
-        strlcpy(cfg.weather_lon, CONFIG_HUB_WEATHER_LON, sizeof(cfg.weather_lon));
+    if (s_svc_cfg.weather_lat[0] == '\0' || s_svc_cfg.weather_lon[0] == '\0') {
+        strlcpy(s_svc_cfg.weather_lat, CONFIG_HUB_WEATHER_LAT, sizeof(s_svc_cfg.weather_lat));
+        strlcpy(s_svc_cfg.weather_lon, CONFIG_HUB_WEATHER_LON, sizeof(s_svc_cfg.weather_lon));
     }
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
         s_weather.fetching = true;
-        strlcpy(s_weather.city, cfg.weather_city, sizeof(s_weather.city));
+        strlcpy(s_weather.city, s_svc_cfg.weather_city, sizeof(s_weather.city));
         xSemaphoreGive(s_lock);
     }
 
@@ -219,7 +221,7 @@ static void fetch_weather(char *buf, size_t buf_size)
              "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"
              "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
              "&timezone=auto&forecast_days=%d",
-             cfg.weather_lat, cfg.weather_lon, HUB_WEATHER_DAYS);
+             s_svc_cfg.weather_lat, s_svc_cfg.weather_lon, HUB_WEATHER_DAYS);
 
     int status = 0;
     esp_err_t err = https_get_json(url, buf, buf_size, &status);
@@ -244,30 +246,31 @@ static void fetch_weather(char *buf, size_t buf_size)
         return;
     }
 
-    hub_weather_data_t next = {0};
-    strlcpy(next.city, cfg.weather_city, sizeof(next.city));
+    memset(&s_svc_wx, 0, sizeof(s_svc_wx));
+    strlcpy(s_svc_wx.city, s_svc_cfg.weather_city, sizeof(s_svc_wx.city));
+    hub_weather_data_t *next = &s_svc_wx;
 
     cJSON *cur = cJSON_GetObjectItem(root, "current");
     if (cJSON_IsObject(cur)) {
         cJSON *v;
         if ((v = cJSON_GetObjectItem(cur, "temperature_2m")) && cJSON_IsNumber(v)) {
-            next.temp_c = (float)v->valuedouble;
-            next.valid = true;
+            next->temp_c = (float)v->valuedouble;
+            next->valid = true;
         }
         if ((v = cJSON_GetObjectItem(cur, "apparent_temperature")) && cJSON_IsNumber(v)) {
-            next.feels_like_c = (float)v->valuedouble;
+            next->feels_like_c = (float)v->valuedouble;
         }
         if ((v = cJSON_GetObjectItem(cur, "relative_humidity_2m")) && cJSON_IsNumber(v)) {
-            next.humidity_pct = v->valueint;
+            next->humidity_pct = v->valueint;
         }
         if ((v = cJSON_GetObjectItem(cur, "wind_speed_10m")) && cJSON_IsNumber(v)) {
-            next.wind_kmh = (float)v->valuedouble;
+            next->wind_kmh = (float)v->valuedouble;
         }
         if ((v = cJSON_GetObjectItem(cur, "weather_code")) && cJSON_IsNumber(v)) {
-            next.weather_code = v->valueint;
+            next->weather_code = v->valueint;
         }
         if ((v = cJSON_GetObjectItem(cur, "is_day")) && cJSON_IsNumber(v)) {
-            next.is_day = (v->valueint != 0);
+            next->is_day = (v->valueint != 0);
         }
     }
 
@@ -287,32 +290,32 @@ static void fetch_weather(char *buf, size_t buf_size)
             cJSON *pi = cJSON_IsArray(pprob) ? cJSON_GetArrayItem(pprob, i) : NULL;
 
             if (cJSON_IsString(ti)) {
-                strlcpy(next.daily[i].date, ti->valuestring, sizeof(next.daily[i].date));
+                strlcpy(next->daily[i].date, ti->valuestring, sizeof(next->daily[i].date));
                 if (i == 0) {
-                    strlcpy(next.daily[i].day_short, "Oggi", sizeof(next.daily[i].day_short));
+                    strlcpy(next->daily[i].day_short, "Oggi", sizeof(next->daily[i].day_short));
                 } else {
-                    date_to_weekday_it(ti->valuestring, next.daily[i].day_short,
-                                       sizeof(next.daily[i].day_short));
+                    date_to_weekday_it(ti->valuestring, next->daily[i].day_short,
+                                       sizeof(next->daily[i].day_short));
                 }
             }
-            if (cJSON_IsNumber(ci)) next.daily[i].weather_code = ci->valueint;
-            if (cJSON_IsNumber(hi)) next.daily[i].temp_max = (float)hi->valuedouble;
-            if (cJSON_IsNumber(lo)) next.daily[i].temp_min = (float)lo->valuedouble;
-            if (cJSON_IsNumber(pi)) next.daily[i].precip_prob = (uint8_t)pi->valueint;
+            if (cJSON_IsNumber(ci)) next->daily[i].weather_code = ci->valueint;
+            if (cJSON_IsNumber(hi)) next->daily[i].temp_max = (float)hi->valuedouble;
+            if (cJSON_IsNumber(lo)) next->daily[i].temp_min = (float)lo->valuedouble;
+            if (cJSON_IsNumber(pi)) next->daily[i].precip_prob = (uint8_t)pi->valueint;
         }
     }
 
     cJSON_Delete(root);
 
-    if (next.valid) {
-        time(&next.updated_at);
+    if (next->valid) {
+        time(&next->updated_at);
         ESP_LOGI(TAG, "Weather updated (%s): %.1f C, %s, RH %d%%",
-                 next.city, next.temp_c, hub_weather_code_to_it(next.weather_code), next.humidity_pct);
+                 next->city, next->temp_c, hub_weather_code_to_it(next->weather_code), next->humidity_pct);
     }
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
-        if (next.valid) {
-            s_weather = next;
+        if (next->valid) {
+            s_weather = *next;
         } else {
             s_weather.fetching = false;
             strlcpy(s_weather.last_error, "Dati incompleti", sizeof(s_weather.last_error));
@@ -415,8 +418,8 @@ static bool fetch_single_ticker(const hub_ticker_cfg_t *tcfg, hub_market_item_t 
 
 static void fetch_markets(char *buf, size_t buf_size)
 {
-    hub_config_t cfg;
-    hub_config_get(&cfg);
+    static hub_market_item_t item;
+    hub_config_get(&s_svc_cfg);
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
         s_markets.fetching = true;
@@ -425,27 +428,26 @@ static void fetch_markets(char *buf, size_t buf_size)
 
     int success_count = 0;
     for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
-        if (cfg.tickers[i].symbol[0] == '\0') {
+        if (s_svc_cfg.tickers[i].symbol[0] == '\0') {
             continue;
         }
-        hub_market_item_t item;
-        bool ok = fetch_single_ticker(&cfg.tickers[i], &item, buf, buf_size);
+        bool ok = fetch_single_ticker(&s_svc_cfg.tickers[i], &item, buf, buf_size);
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
             if (ok) {
                 s_markets.items[i] = item;
                 s_markets.any_valid = true;
                 success_count++;
             } else if (!s_markets.items[i].valid) {
-                strlcpy(s_markets.items[i].symbol, cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
-                strlcpy(s_markets.items[i].label, cfg.tickers[i].label, sizeof(s_markets.items[i].label));
+                strlcpy(s_markets.items[i].symbol, s_svc_cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
+                strlcpy(s_markets.items[i].label, s_svc_cfg.tickers[i].label, sizeof(s_markets.items[i].label));
             }
             if ((uint8_t)(i + 1) > s_markets.count) {
                 s_markets.count = (uint8_t)(i + 1);
             }
             xSemaphoreGive(s_lock);
         }
-        // Small yield between TLS handshakes so Wi-Fi/Thread coexistence stays responsive
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // Yield between TLS handshakes so Wi-Fi/Thread coexistence stays responsive
+        vTaskDelay(pdMS_TO_TICKS(350));
     }
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
@@ -479,19 +481,23 @@ static void services_task(void *arg)
             continue;
         }
 
-        hub_config_t cfg;
-        hub_config_get(&cfg);
+        hub_config_get(&s_svc_cfg);
         int64_t now_us = esp_timer_get_time();
 
         bool due_weather = (bits & EVT_REFRESH_WEATHER) != 0 ||
                            last_weather_us < 0 ||
-                           (now_us - last_weather_us) >= ((int64_t)cfg.weather_interval_min * 60LL * 1000000LL);
+                           (now_us - last_weather_us) >= ((int64_t)s_svc_cfg.weather_interval_min * 60LL * 1000000LL);
         bool due_markets = (bits & EVT_REFRESH_MARKETS) != 0 ||
                            last_markets_us < 0 ||
-                           (now_us - last_markets_us) >= ((int64_t)cfg.markets_interval_min * 60LL * 1000000LL);
+                           (now_us - last_markets_us) >= ((int64_t)s_svc_cfg.markets_interval_min * 60LL * 1000000LL);
 
         if (!due_weather && !due_markets) {
             continue;
+        }
+
+        // Brief settle delay on first fetch after Wi-Fi connect so Thread BR finishes cleanly
+        if (last_weather_us < 0 && last_markets_us < 0) {
+            vTaskDelay(pdMS_TO_TICKS(2500));
         }
 
         char *http_buf = malloc(HTTP_BUF_SIZE);
@@ -519,13 +525,12 @@ esp_err_t hub_services_init(void)
     memset(&s_weather, 0, sizeof(s_weather));
     memset(&s_markets, 0, sizeof(s_markets));
 
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    strlcpy(s_weather.city, cfg.weather_city, sizeof(s_weather.city));
+    hub_config_get(&s_svc_cfg);
+    strlcpy(s_weather.city, s_svc_cfg.weather_city, sizeof(s_weather.city));
     s_markets.count = HUB_MAX_TICKERS;
     for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
-        strlcpy(s_markets.items[i].symbol, cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
-        strlcpy(s_markets.items[i].label, cfg.tickers[i].label, sizeof(s_markets.items[i].label));
+        strlcpy(s_markets.items[i].symbol, s_svc_cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
+        strlcpy(s_markets.items[i].label, s_svc_cfg.tickers[i].label, sizeof(s_markets.items[i].label));
     }
 
     s_lock = xSemaphoreCreateMutex();
@@ -534,7 +539,7 @@ esp_err_t hub_services_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    BaseType_t ok = xTaskCreate(services_task, "hub_services", 6144, NULL, 3, NULL);
+    BaseType_t ok = xTaskCreate(services_task, "hub_services", 9216, NULL, 3, NULL);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
@@ -554,21 +559,24 @@ void hub_services_request_markets_refresh(void)
 
 void hub_services_request_all_refresh(void)
 {
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    if (s_lock && xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
-        if (cfg.weather_city[0] != '\0') {
-            strlcpy(s_weather.city, cfg.weather_city, sizeof(s_weather.city));
-        }
-        for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
-            if (cfg.tickers[i].symbol[0] != '\0') {
-                strlcpy(s_markets.items[i].symbol, cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
-                strlcpy(s_markets.items[i].label,
-                        cfg.tickers[i].label[0] ? cfg.tickers[i].label : cfg.tickers[i].symbol,
-                        sizeof(s_markets.items[i].label));
+    hub_config_t *cfg = malloc(sizeof(hub_config_t));
+    if (cfg) {
+        hub_config_get(cfg);
+        if (s_lock && xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+            if (cfg->weather_city[0] != '\0') {
+                strlcpy(s_weather.city, cfg->weather_city, sizeof(s_weather.city));
             }
+            for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
+                if (cfg->tickers[i].symbol[0] != '\0') {
+                    strlcpy(s_markets.items[i].symbol, cfg->tickers[i].symbol, sizeof(s_markets.items[i].symbol));
+                    strlcpy(s_markets.items[i].label,
+                            cfg->tickers[i].label[0] ? cfg->tickers[i].label : cfg->tickers[i].symbol,
+                            sizeof(s_markets.items[i].label));
+                }
+            }
+            xSemaphoreGive(s_lock);
         }
-        xSemaphoreGive(s_lock);
+        free(cfg);
     }
     if (s_events) {
         xEventGroupSetBits(s_events, EVT_REFRESH_WEATHER | EVT_REFRESH_MARKETS);

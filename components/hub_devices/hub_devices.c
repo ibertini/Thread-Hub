@@ -172,11 +172,12 @@ static void dispatch_thread_coap(const hub_device_t *dev)
     (void)hub_thread_br_coap_put(addr, path, payload);
 }
 
+static hub_config_t s_dev_cfg;
+
 static void dispatch_ha_service(const hub_device_t *dev)
 {
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    if (!cfg.ha_enabled || cfg.ha_url[0] == '\0' || cfg.ha_token[0] == '\0' || dev->target[0] == '\0') {
+    hub_config_get(&s_dev_cfg);
+    if (!s_dev_cfg.ha_enabled || s_dev_cfg.ha_url[0] == '\0' || s_dev_cfg.ha_token[0] == '\0' || dev->target[0] == '\0') {
         return;
     }
 
@@ -206,10 +207,10 @@ static void dispatch_ha_service(const hub_device_t *dev)
     }
 
     char url[224];
-    snprintf(url, sizeof(url), "%s/api/services/%s/%s", cfg.ha_url, domain, service);
+    snprintf(url, sizeof(url), "%s/api/services/%s/%s", s_dev_cfg.ha_url, domain, service);
 
     char auth_hdr[HUB_STR_TOKEN + 12];
-    snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", cfg.ha_token);
+    snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", s_dev_cfg.ha_token);
 
     esp_http_client_config_t http_cfg = {
         .url = url,
@@ -242,9 +243,8 @@ static void dispatch_mqtt_command(const hub_device_t *dev)
     if (!s_mqtt || !s_mqtt_connected) {
         return;
     }
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    const char *prefix = cfg.mqtt_prefix[0] ? cfg.mqtt_prefix : "threadhub";
+    hub_config_get(&s_dev_cfg);
+    const char *prefix = s_dev_cfg.mqtt_prefix[0] ? s_dev_cfg.mqtt_prefix : "threadhub";
     const char *sub = dev->target[0] ? dev->target : dev->id;
 
     char topic[112];
@@ -274,11 +274,11 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_i
     switch ((esp_mqtt_event_id_t)event_id) {
     case MQTT_EVENT_CONNECTED: {
         s_mqtt_connected = true;
-        hub_config_t cfg;
-        hub_config_get(&cfg);
+        static hub_config_t mcfg_snap;
+        hub_config_get(&mcfg_snap);
         char sub_topic[64];
         snprintf(sub_topic, sizeof(sub_topic), "%s/+/state",
-                 cfg.mqtt_prefix[0] ? cfg.mqtt_prefix : "threadhub");
+                 mcfg_snap.mqtt_prefix[0] ? mcfg_snap.mqtt_prefix : "threadhub");
         esp_mqtt_client_subscribe(s_mqtt, sub_topic, 0);
         ESP_LOGI(TAG, "MQTT connected, subscribed to %s", sub_topic);
         break;
@@ -411,7 +411,7 @@ esp_err_t hub_devices_init(void)
         ESP_LOGI(TAG, "Initialized %u default starter smart devices", s_device_count);
     }
 
-    BaseType_t ok = xTaskCreate(devices_worker_task, "hub_devs", 5120, NULL, 4, NULL);
+    BaseType_t ok = xTaskCreate(devices_worker_task, "hub_devs", 6144, NULL, 4, NULL);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
@@ -423,7 +423,7 @@ void hub_devices_on_network_ready(void)
         return;
     }
 
-    hub_config_t cfg;
+    static hub_config_t cfg;
     hub_config_get(&cfg);
 
     if (s_mqtt) {
@@ -538,7 +538,7 @@ esp_err_t hub_devices_toggle(const char *id)
 
 esp_err_t hub_devices_apply_scene(hub_scene_t scene)
 {
-    hub_device_t snap[HUB_MAX_DEVICES];
+    static hub_device_t snap[HUB_MAX_DEVICES];
     uint8_t n = hub_devices_get_all(snap, HUB_MAX_DEVICES);
     for (uint8_t i = 0; i < n; ++i) {
         if (snap[i].type == HUB_DEV_SENSOR) {

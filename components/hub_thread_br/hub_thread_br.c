@@ -59,46 +59,47 @@ static const char *role_to_str(otDeviceRole role)
     }
 }
 
+static hub_config_t s_ot_cfg;
+static otOperationalDataset s_ot_dataset;
+
 static esp_err_t ensure_dataset_and_start_locked(otInstance *ot, bool force_new)
 {
     if (!ot) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    hub_config_t cfg;
-    hub_config_get(&cfg);
+    hub_config_get(&s_ot_cfg);
 
     if (force_new || !otDatasetIsCommissioned(ot)) {
-        otOperationalDataset dataset;
-        memset(&dataset, 0, sizeof(dataset));
+        memset(&s_ot_dataset, 0, sizeof(s_ot_dataset));
 
-        otError ot_err = otDatasetCreateNewNetwork(ot, &dataset);
+        otError ot_err = otDatasetCreateNewNetwork(ot, &s_ot_dataset);
         if (ot_err != OT_ERROR_NONE) {
             ESP_LOGE(TAG, "otDatasetCreateNewNetwork failed: %d", ot_err);
             return ESP_FAIL;
         }
 
-        if (cfg.thread_net_name[0] != '\0') {
-            memset(dataset.mNetworkName.m8, 0, sizeof(dataset.mNetworkName.m8));
-            strlcpy(dataset.mNetworkName.m8, cfg.thread_net_name, sizeof(dataset.mNetworkName.m8));
-            dataset.mComponents.mIsNetworkNamePresent = true;
+        if (s_ot_cfg.thread_net_name[0] != '\0') {
+            memset(s_ot_dataset.mNetworkName.m8, 0, sizeof(s_ot_dataset.mNetworkName.m8));
+            strlcpy(s_ot_dataset.mNetworkName.m8, s_ot_cfg.thread_net_name, sizeof(s_ot_dataset.mNetworkName.m8));
+            s_ot_dataset.mComponents.mIsNetworkNamePresent = true;
         }
-        if (cfg.thread_channel >= 11 && cfg.thread_channel <= 26) {
-            dataset.mChannel = cfg.thread_channel;
-            dataset.mComponents.mIsChannelPresent = true;
+        if (s_ot_cfg.thread_channel >= 11 && s_ot_cfg.thread_channel <= 26) {
+            s_ot_dataset.mChannel = s_ot_cfg.thread_channel;
+            s_ot_dataset.mComponents.mIsChannelPresent = true;
         }
-        if (cfg.thread_panid != 0 && cfg.thread_panid != 0xFFFF) {
-            dataset.mPanId = cfg.thread_panid;
-            dataset.mComponents.mIsPanIdPresent = true;
+        if (s_ot_cfg.thread_panid != 0 && s_ot_cfg.thread_panid != 0xFFFF) {
+            s_ot_dataset.mPanId = s_ot_cfg.thread_panid;
+            s_ot_dataset.mComponents.mIsPanIdPresent = true;
         }
 
-        ot_err = otDatasetSetActive(ot, &dataset);
+        ot_err = otDatasetSetActive(ot, &s_ot_dataset);
         if (ot_err != OT_ERROR_NONE) {
             ESP_LOGE(TAG, "otDatasetSetActive failed: %d", ot_err);
             return ESP_FAIL;
         }
         ESP_LOGI(TAG, "Created new Thread network '%s' (ch=%u, pan=0x%04x)",
-                 dataset.mNetworkName.m8, dataset.mChannel, dataset.mPanId);
+                 s_ot_dataset.mNetworkName.m8, s_ot_dataset.mChannel, s_ot_dataset.mPanId);
     } else {
         ESP_LOGI(TAG, "Using existing commissioned Thread dataset from NVS");
     }
@@ -157,15 +158,6 @@ esp_err_t hub_thread_br_init(void)
     }
 #endif
 
-    hub_config_t cfg;
-    hub_config_get(&cfg);
-    if (cfg.thread_auto_start) {
-        if (esp_openthread_lock_acquire(pdMS_TO_TICKS(5000))) {
-            (void)ensure_dataset_and_start_locked(esp_openthread_get_instance(), false);
-            esp_openthread_lock_release();
-        }
-    }
-
     ESP_LOGI(TAG, "Native OpenThread stack initialized on ESP32-C6 (free SRAM=%lu KB)",
              (unsigned long)(esp_get_free_heap_size() / 1024));
     return ESP_OK;
@@ -200,6 +192,10 @@ esp_err_t hub_thread_br_on_wifi_connected(void)
         otInstance *ot = esp_openthread_get_instance();
         if (ot) {
             otSrpServerSetAutoEnableMode(ot, true);
+            hub_config_get(&s_ot_cfg);
+            if (s_ot_cfg.thread_auto_start) {
+                (void)ensure_dataset_and_start_locked(ot, false);
+            }
         }
         err = ESP_OK;
         ESP_LOGI(TAG, "Thread/Matter Border Router active on Wi-Fi backbone (NAT64 + SRP/mDNS)");

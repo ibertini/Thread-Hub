@@ -16,24 +16,34 @@
 
 static const char *TAG = "thread_hub";
 
+static volatile bool s_wifi_online_running = false;
+
 static void wifi_online_init_task(void *arg)
 {
     (void)arg;
-    vTaskDelay(pdMS_TO_TICKS(500));
-    ESP_LOGI(TAG, "Wi-Fi online -> activating Thread Border Router, bridges & data feeds");
+    vTaskDelay(pdMS_TO_TICKS(800));
+    ESP_LOGI(TAG, "Wi-Fi online -> activating Thread Border Router, bridges & data feeds (free SRAM=%lu KB)",
+             (unsigned long)(esp_get_free_heap_size() / 1024));
     esp_err_t err = hub_thread_br_on_wifi_connected();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Thread BR start returned %s", esp_err_to_name(err));
     }
     hub_devices_on_network_ready();
+    vTaskDelay(pdMS_TO_TICKS(1500));
     hub_services_request_all_refresh();
+    s_wifi_online_running = false;
     vTaskDelete(NULL);
 }
 
 static void on_wifi_connection_change(bool connected)
 {
     if (connected) {
-        xTaskCreate(wifi_online_init_task, "wifi_on", 5120, NULL, 4, NULL);
+        if (!s_wifi_online_running) {
+            s_wifi_online_running = true;
+            if (xTaskCreate(wifi_online_init_task, "wifi_on", 8192, NULL, 4, NULL) != pdPASS) {
+                s_wifi_online_running = false;
+            }
+        }
     } else {
         ESP_LOGW(TAG, "Wi-Fi offline -> Thread mesh continues locally");
     }
@@ -52,7 +62,7 @@ void app_main(void)
 
     // 1. Load NVS configuration
     ESP_ERROR_CHECK(hub_config_init());
-    hub_config_t cfg;
+    static hub_config_t cfg;
     hub_config_get(&cfg);
 
     // 2. Initialize Wi-Fi STA/AP + mDNS + SNTP first (so AP/STA state & locks are ready for UI)
@@ -85,22 +95,6 @@ void app_main(void)
         }
     } else {
         ESP_LOGE(TAG, "hub_bsp_init failed: %s (Web Portal still active)", esp_err_to_name(bsp_err));
-    }
-    ESP_LOGI(TAG, "After BSP + UI init, free SRAM: %lu KB", (unsigned long)(esp_get_free_heap_size() / 1024));
-
-    // 7. Start native Thread/Matter Border Router ONLY when Wi-Fi STA is connected
-    //    (Avoids SoftAP + 802.15.4 coexistence conflict during initial ThreadHub-Setup provisioning)
-    hub_wifi_status_t wifi;
-    hub_wifi_get_status(&wifi);
-    if (wifi.connected) {
-        esp_err_t ot_err = hub_thread_br_on_wifi_connected();
-        if (ot_err != ESP_OK) {
-            ESP_LOGW(TAG, "OpenThread BR start deferred: %s", esp_err_to_name(ot_err));
-        }
-        hub_devices_on_network_ready();
-        hub_services_request_all_refresh();
-    } else {
-        ESP_LOGI(TAG, "Setup AP / waiting for Wi-Fi -> OpenThread BR will auto-start on STA connect");
     }
 
     ESP_LOGI(TAG, "=== Thread-Hub ready! Free SRAM: %lu KB ===",

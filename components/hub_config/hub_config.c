@@ -1,5 +1,6 @@
 #include "hub_config.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -81,9 +82,9 @@ esp_err_t hub_config_init(void)
     nvs_handle_t nvs;
     if (nvs_open(NVS_NS, NVS_READONLY, &nvs) == ESP_OK) {
         size_t len = sizeof(s_cfg);
-        hub_config_t stored;
-        if (nvs_get_blob(nvs, NVS_KEY_BLOB, &stored, &len) == ESP_OK && len == sizeof(s_cfg)) {
-            s_cfg = stored;
+        hub_config_t *stored = malloc(sizeof(hub_config_t));
+        if (stored && nvs_get_blob(nvs, NVS_KEY_BLOB, stored, &len) == ESP_OK && len == sizeof(s_cfg)) {
+            s_cfg = *stored;
             // Ensure sensible bounds after loading
             if (s_cfg.brightness < 10 || s_cfg.brightness > 100) {
                 s_cfg.brightness = 85;
@@ -102,6 +103,7 @@ esp_err_t hub_config_init(void)
         } else {
             ESP_LOGI(TAG, "Using default configuration");
         }
+        free(stored);
         nvs_close(nvs);
     }
 

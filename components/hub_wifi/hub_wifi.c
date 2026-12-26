@@ -101,9 +101,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 {
     (void)arg;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        hub_config_t cfg;
-        hub_config_get(&cfg);
-        if (cfg.wifi_ssid[0] != '\0') {
+        if (s_status.ssid[0] != '\0') {
             esp_wifi_connect();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -173,7 +171,7 @@ esp_err_t hub_wifi_init(hub_wifi_event_cb_t on_connection_change)
         }
     }
 
-    hub_config_t cfg;
+    static hub_config_t cfg;
     hub_config_get(&cfg);
     apply_timezone(cfg.timezone);
 
