@@ -7,6 +7,8 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "hub_bsp.h"
 #include "hub_config.h"
 #include "hub_devices.h"
@@ -34,7 +36,7 @@ static const char k_portal_html[] =
 "button.sec{background:#1f2a3d;color:var(--tx)}button.dng{background:var(--er);color:#fff}"
 ".row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.dev{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}"
 ".mono{font-family:monospace;font-size:.78rem;word-break:break-all;color:#9ed0ff}"
-"#msg{position:fixed;bottom:14px;right:14px;background:#163029;border:1px solid var(--ac);padding:10px 14px;border-radius:10px;display:none}"
+"#msg{position:fixed;bottom:14px;right:14px;background:#163029;border:1px solid var(--ac);padding:10px 14px;border-radius:10px;display:none;max-width:90vw;z-index:99}"
 "</style></head><body>"
 "<h1>ESP32-C6 Thread-Hub <span class='badge' id='trole'>...</span></h1>"
 "<div class='grid'>"
@@ -59,9 +61,26 @@ static const char k_portal_html[] =
 "</div>"
 "<div class='card'><h2>Configurazione Rete, Meteo, Borse &amp; Bridge</h2>"
 "<div class='grid'>"
-"<div><label>Wi-Fi SSID</label><input id='w_ssid'><label>Wi-Fi Password</label><input id='w_pass' type='password'>"
+"<div><label>Wi-Fi SSID</label><input id='w_ssid' autocomplete='off' placeholder='Nome rete Wi-Fi 2.4 GHz'>"
+"<label>Wi-Fi Password (lascia vuoto per mantenere quella salvata)</label><input id='w_pass' type='password' autocomplete='off'>"
 "<label>Timezone POSIX</label><input id='tz'>"
-"<label>Citta Meteo</label><input id='m_city'>"
+"<label>Citta rapida (opzionale)</label><select id='m_preset' onchange='pickCity(this.value)'>"
+"<option value=''>-- Seleziona o scrivi sotto --</option>"
+"<option value='Milano|45.4642|9.1900'>Milano</option>"
+"<option value='Roma|41.9028|12.4964'>Roma</option>"
+"<option value='Torino|45.0703|7.6869'>Torino</option>"
+"<option value='Firenze|43.7696|11.2558'>Firenze</option>"
+"<option value='Bologna|44.4949|11.3426'>Bologna</option>"
+"<option value='Napoli|40.8518|14.2681'>Napoli</option>"
+"<option value='Venezia|45.4408|12.3155'>Venezia</option>"
+"<option value='Palermo|38.1157|13.3615'>Palermo</option>"
+"<option value='Berlino|52.5200|13.4050'>Berlino</option>"
+"<option value='Monaco|48.1351|11.5820'>Monaco di Baviera</option>"
+"<option value='Londra|51.5074|-0.1278'>Londra</option>"
+"<option value='Parigi|48.8566|2.3522'>Parigi</option>"
+"<option value='New York|40.7128|-74.0060'>New York</option>"
+"</select>"
+"<label>Citta Meteo (lascia Lat/Lon vuote per ricerca automatica)</label><input id='m_city' oninput='cityEdited()'>"
 "<div class='row'><div style='flex:1'><label>Latitudine</label><input id='m_lat'></div>"
 "<div style='flex:1'><label>Longitudine</label><input id='m_lon'></div></div></div>"
 "<div><label>Home Assistant URL (opzionale)</label><input id='ha_url' placeholder='http://homeassistant.local:8123'>"
@@ -73,52 +92,89 @@ static const char k_portal_html[] =
 "</div>"
 "<label>Ticker Borse (6 voci: SIMBOLO=Nome, separati da virgola)</label>"
 "<input id='tks' placeholder='FTSEMIB.MI=FTSE MIB,^GSPC=S&P 500,...'>"
-"<div class='row'><button onclick='saveCfg()'>Salva Configurazione</button>"
+"<div class='row'><button id='btn_save' onclick='saveCfg()'>Salva Configurazione</button>"
+"<button class='sec' onclick='loadConfig()'>Ricarica Campi</button>"
 "<button class='sec' onclick=\"post('/api/refresh')\">Aggiorna Meteo/Borse</button>"
 "<button class='dng' onclick=\"if(confirm('Riavviare?'))post('/api/reboot')\">Riavvia</button></div></div>"
 "<div id='msg'></div><script>"
 "const $=id=>document.getElementById(id);"
-"function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3000)}"
-"async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):'{}'});toast(r.ok?'Operazione eseguita':'Errore '+r.status);setTimeout(loadAll,400)}"
-"async function loadAll(){"
-"const st=await(await fetch('/api/status')).json();"
+"let origCity='',origLat='',origLon='';"
+"function toast(t,err){const m=$('msg');m.textContent=t;m.style.borderColor=err?'#ff5c77':'#00d4aa';m.style.display='block';setTimeout(()=>m.style.display='none',5000)}"
+"function pickCity(v){if(!v)return;const p=v.split('|');$('m_city').value=p[0];$('m_lat').value=p[1];$('m_lon').value=p[2];}"
+"function cityEdited(){if($('m_city').value.trim()!==origCity&&$('m_lat').value===origLat&&$('m_lon').value===origLon){$('m_lat').value='';$('m_lon').value='';}}"
+"async function post(u,b){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):'{}'});"
+"let j={};try{j=await r.json();}catch(_){}"
+"if(r.ok){toast(j.msg||'Operazione eseguita');setTimeout(loadStatus,500);return j;}"
+"toast('Errore HTTP '+r.status,true);return null;}catch(e){toast('Connessione interrotta: '+e.message,true);return null;}}"
+"async function loadStatus(){try{"
+"const st=await(await fetch('/api/status',{cache:'no-store'})).json();"
 "$('trole').textContent='Thread: '+st.thread.role;"
-"$('tinfo').innerHTML=`Rete: ${st.thread.network} | Ch: ${st.thread.channel} | PAN: 0x${st.thread.pan_id.toString(16)}<br>NAT64: ${st.thread.nat64?'ON':'OFF'} | Vicini: ${st.thread.neighbors} | Figli: ${st.thread.children}<br>IP Wi-Fi: ${st.wifi.ip||'AP 192.168.4.1'} | Heap: ${(st.heap/1024).toFixed(0)} KB`;"
+"$('tinfo').innerHTML=`Rete: ${st.thread.network} | Ch: ${st.thread.channel} | PAN: 0x${st.thread.pan_id.toString(16)}<br>NAT64: ${st.thread.nat64?'ON':'OFF'} | Vicini: ${st.thread.neighbors} | Figli: ${st.thread.children}<br>Wi-Fi: ${st.wifi.connected?(st.wifi.ssid+' ('+st.wifi.ip+')'):'AP 192.168.4.1'} | Heap: ${(st.heap/1024).toFixed(0)} KB`;"
 "$('tlv').value=st.thread.dataset_tlv||'';"
-"const c=await(await fetch('/api/config')).json();"
-"$('w_ssid').value=c.wifi_ssid||'';$('tz').value=c.timezone||'';"
+"const dl=await(await fetch('/api/devices',{cache:'no-store'})).json();"
+"$('devs').innerHTML=dl.map(d=>`<div class='dev'><div><b>${d.name}</b> <span class='mono'>[${d.room} · ${d.proto_str}]</span></div><div class='row'>"
+"<button class='${d.state?'':'sec'}' style='margin:0;padding:5px 10px' onclick=\"post('/api/devices/toggle',{id:'${d.id}'})\">${d.state?'ON':'OFF'}</button>"
+"<button class='dng' style='margin:0;padding:5px 9px' onclick=\"fetch('/api/devices?id=${d.id}',{method:'DELETE'}).then(loadStatus)\">X</button></div></div>`).join('');"
+"}catch(_){}}"
+"async function loadConfig(){try{"
+"const c=await(await fetch('/api/config',{cache:'no-store'})).json();"
+"$('w_ssid').value=c.wifi_ssid||'';$('w_pass').value='';$('tz').value=c.timezone||'';"
 "$('m_city').value=c.weather_city||'';$('m_lat').value=c.weather_lat||'';$('m_lon').value=c.weather_lon||'';"
+"origCity=$('m_city').value;origLat=$('m_lat').value;origLon=$('m_lon').value;"
 "$('ha_url').value=c.ha_url||'';$('mq_uri').value=c.mqtt_uri||'';$('mq_u').value=c.mqtt_user||'';"
 "$('bri').value=c.brightness||85;"
 "$('tks').value=(c.tickers||[]).map(x=>x.symbol+'='+x.label).join(',');"
-"const dl=await(await fetch('/api/devices')).json();"
-"$('devs').innerHTML=dl.map(d=>`<div class='dev'><div><b>${d.name}</b> <span class='mono'>[${d.room} · ${d.proto_str}]</span></div><div class='row'>"
-"<button class='${d.state?'':'sec'}' style='margin:0;padding:5px 10px' onclick=\"post('/api/devices/toggle',{id:'${d.id}'})\">${d.state?'ON':'OFF'}</button>"
-"<button class='dng' style='margin:0;padding:5px 9px' onclick=\"fetch('/api/devices?id=${d.id}',{method:'DELETE'}).then(loadAll)\">X</button></div></div>`).join('');"
-"}"
+"}catch(e){toast('Errore caricamento config',true);}}"
 "async function saveCfg(){"
 "const tks=$('tks').value.split(',').map(s=>{const p=s.split('=');return{symbol:(p[0]||'').trim(),label:(p[1]||p[0]||'').trim()}}).filter(x=>x.symbol);"
-"await post('/api/config',{wifi_ssid:$('w_ssid').value,wifi_pass:$('w_pass').value,timezone:$('tz').value,"
-"weather_city:$('m_city').value,weather_lat:$('m_lat').value,weather_lon:$('m_lon').value,"
-"ha_url:$('ha_url').value,ha_token:$('ha_tok').value,mqtt_uri:$('mq_uri').value,mqtt_user:$('mq_u').value,mqtt_pass:$('mq_p').value,"
+"const res=await post('/api/config',{wifi_ssid:$('w_ssid').value.trim(),wifi_pass:$('w_pass').value,timezone:$('tz').value.trim(),"
+"weather_city:$('m_city').value.trim(),weather_lat:$('m_lat').value.trim(),weather_lon:$('m_lon').value.trim(),"
+"ha_url:$('ha_url').value.trim(),ha_token:$('ha_tok').value,mqtt_uri:$('mq_uri').value.trim(),mqtt_user:$('mq_u').value.trim(),mqtt_pass:$('mq_p').value,"
 "brightness:parseInt($('bri').value)||85,tickers:tks});"
+"if(res&&res.ok){if(!res.wifi_reconnecting){setTimeout(loadConfig,400);}}"
 "}"
 "async function saveDev(){"
-"await post('/api/devices',{id:$('d_id').value,name:$('d_name').value,room:$('d_room').value,"
-"type:parseInt($('d_type').value),proto:parseInt($('d_proto').value),target:$('d_tgt').value});"
+"await post('/api/devices',{id:$('d_id').value.trim(),name:$('d_name').value.trim(),room:$('d_room').value.trim(),"
+"type:parseInt($('d_type').value),proto:parseInt($('d_proto').value),target:$('d_tgt').value.trim()});"
 "}"
-"loadAll();setInterval(loadAll,10000);"
+"loadConfig();loadStatus();setInterval(loadStatus,6000);"
 "</script></body></html>";
+
+static void delayed_wifi_reconnect_task(void *arg)
+{
+    (void)arg;
+    // Wait so HTTP 200 JSON response is fully transmitted before dropping SoftAP
+    vTaskDelay(pdMS_TO_TICKS(900));
+    ESP_LOGI(TAG, "Applying updated Wi-Fi configuration...");
+    (void)hub_wifi_reconnect();
+    vTaskDelete(NULL);
+}
+
+static void delayed_reboot_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(500));
+    esp_restart();
+    vTaskDelete(NULL);
+}
 
 static esp_err_t read_body(httpd_req_t *req, char *buf, size_t buf_size)
 {
     int len = req->content_len;
     if (len <= 0 || (size_t)len >= buf_size) {
+        ESP_LOGW(TAG, "Invalid request body length: %d (max %u)", len, (unsigned)buf_size - 1);
         return ESP_ERR_INVALID_SIZE;
     }
     int received = 0;
+    int retries = 0;
     while (received < len) {
         int r = httpd_req_recv(req, buf + received, len - received);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++retries > 5) {
+                return ESP_ERR_TIMEOUT;
+            }
+            continue;
+        }
         if (r <= 0) {
             return ESP_FAIL;
         }
@@ -137,6 +193,7 @@ static esp_err_t send_json(httpd_req_t *req, cJSON *root)
         return ESP_ERR_NO_MEM;
     }
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     esp_err_t err = httpd_resp_sendstr(req, str);
     free(str);
     return err;
@@ -145,14 +202,15 @@ static esp_err_t send_json(httpd_req_t *req, cJSON *root)
 static esp_err_t portal_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, k_portal_html, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t api_status_handler(httpd_req_t *req)
 {
-    hub_wifi_status_t wifi;
-    hub_thread_status_t thr;
-    hub_power_info_t pwr;
+    static hub_wifi_status_t wifi;
+    static hub_thread_status_t thr;
+    static hub_power_info_t pwr;
     hub_wifi_get_status(&wifi);
     hub_thread_br_get_status(&thr);
     (void)hub_bsp_get_power_info(&pwr);
@@ -187,42 +245,47 @@ static esp_err_t api_status_handler(httpd_req_t *req)
 
 static esp_err_t api_config_get_handler(httpd_req_t *req)
 {
-    hub_config_t cfg;
-    hub_config_get(&cfg);
+    hub_config_t *cfg = calloc(1, sizeof(hub_config_t));
+    if (!cfg) {
+        httpd_resp_send_500(req);
+        return ESP_ERR_NO_MEM;
+    }
+    hub_config_get(cfg);
 
     cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "wifi_ssid", cfg.wifi_ssid);
-    cJSON_AddStringToObject(root, "timezone", cfg.timezone);
-    cJSON_AddStringToObject(root, "weather_city", cfg.weather_city);
-    cJSON_AddStringToObject(root, "weather_lat", cfg.weather_lat);
-    cJSON_AddStringToObject(root, "weather_lon", cfg.weather_lon);
-    cJSON_AddStringToObject(root, "ha_url", cfg.ha_url);
-    cJSON_AddBoolToObject(root, "ha_enabled", cfg.ha_enabled);
-    cJSON_AddStringToObject(root, "mqtt_uri", cfg.mqtt_uri);
-    cJSON_AddStringToObject(root, "mqtt_user", cfg.mqtt_user);
-    cJSON_AddBoolToObject(root, "mqtt_enabled", cfg.mqtt_enabled);
-    cJSON_AddNumberToObject(root, "brightness", cfg.brightness);
+    cJSON_AddStringToObject(root, "wifi_ssid", cfg->wifi_ssid);
+    cJSON_AddStringToObject(root, "timezone", cfg->timezone);
+    cJSON_AddStringToObject(root, "weather_city", cfg->weather_city);
+    cJSON_AddStringToObject(root, "weather_lat", cfg->weather_lat);
+    cJSON_AddStringToObject(root, "weather_lon", cfg->weather_lon);
+    cJSON_AddStringToObject(root, "ha_url", cfg->ha_url);
+    cJSON_AddBoolToObject(root, "ha_enabled", cfg->ha_enabled);
+    cJSON_AddStringToObject(root, "mqtt_uri", cfg->mqtt_uri);
+    cJSON_AddStringToObject(root, "mqtt_user", cfg->mqtt_user);
+    cJSON_AddBoolToObject(root, "mqtt_enabled", cfg->mqtt_enabled);
+    cJSON_AddNumberToObject(root, "brightness", cfg->brightness);
 
     cJSON *arr = cJSON_AddArrayToObject(root, "tickers");
     for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
-        if (cfg.tickers[i].symbol[0] != '\0') {
+        if (cfg->tickers[i].symbol[0] != '\0') {
             cJSON *it = cJSON_CreateObject();
-            cJSON_AddStringToObject(it, "symbol", cfg.tickers[i].symbol);
-            cJSON_AddStringToObject(it, "label", cfg.tickers[i].label);
+            cJSON_AddStringToObject(it, "symbol", cfg->tickers[i].symbol);
+            cJSON_AddStringToObject(it, "label", cfg->tickers[i].label);
             cJSON_AddItemToArray(arr, it);
         }
     }
+    free(cfg);
     return send_json(req, root);
 }
 
 static esp_err_t api_config_post_handler(httpd_req_t *req)
 {
-    char *body = malloc(1536);
+    char *body = malloc(2048);
     if (!body) {
         httpd_resp_send_500(req);
         return ESP_ERR_NO_MEM;
     }
-    if (read_body(req, body, 1536) != ESP_OK) {
+    if (read_body(req, body, 2048) != ESP_OK) {
         free(body);
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
         return ESP_FAIL;
@@ -234,61 +297,69 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    hub_config_t cfg;
-    hub_config_get(&cfg);
+    hub_config_t *cfg = calloc(1, sizeof(hub_config_t));
+    if (!cfg) {
+        cJSON_Delete(root);
+        httpd_resp_send_500(req);
+        return ESP_ERR_NO_MEM;
+    }
+    hub_config_get(cfg);
     bool wifi_changed = false;
 
     cJSON *v;
     if ((v = cJSON_GetObjectItem(root, "wifi_ssid")) && cJSON_IsString(v) && v->valuestring[0]) {
-        if (strcmp(cfg.wifi_ssid, v->valuestring) != 0) wifi_changed = true;
-        strlcpy(cfg.wifi_ssid, v->valuestring, sizeof(cfg.wifi_ssid));
+        if (strcmp(cfg->wifi_ssid, v->valuestring) != 0) wifi_changed = true;
+        strlcpy(cfg->wifi_ssid, v->valuestring, sizeof(cfg->wifi_ssid));
     }
     if ((v = cJSON_GetObjectItem(root, "wifi_pass")) && cJSON_IsString(v) && v->valuestring[0]) {
-        if (strcmp(cfg.wifi_pass, v->valuestring) != 0) wifi_changed = true;
-        strlcpy(cfg.wifi_pass, v->valuestring, sizeof(cfg.wifi_pass));
+        if (strcmp(cfg->wifi_pass, v->valuestring) != 0) wifi_changed = true;
+        strlcpy(cfg->wifi_pass, v->valuestring, sizeof(cfg->wifi_pass));
     }
     if ((v = cJSON_GetObjectItem(root, "timezone")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.timezone, v->valuestring, sizeof(cfg.timezone));
+        strlcpy(cfg->timezone, v->valuestring, sizeof(cfg->timezone));
     }
     if ((v = cJSON_GetObjectItem(root, "weather_city")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.weather_city, v->valuestring, sizeof(cfg.weather_city));
+        strlcpy(cfg->weather_city, v->valuestring, sizeof(cfg->weather_city));
     }
-    if ((v = cJSON_GetObjectItem(root, "weather_lat")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.weather_lat, v->valuestring, sizeof(cfg.weather_lat));
+    if ((v = cJSON_GetObjectItem(root, "weather_lat")) && cJSON_IsString(v)) {
+        strlcpy(cfg->weather_lat, v->valuestring, sizeof(cfg->weather_lat));
     }
-    if ((v = cJSON_GetObjectItem(root, "weather_lon")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.weather_lon, v->valuestring, sizeof(cfg.weather_lon));
+    if ((v = cJSON_GetObjectItem(root, "weather_lon")) && cJSON_IsString(v)) {
+        strlcpy(cfg->weather_lon, v->valuestring, sizeof(cfg->weather_lon));
     }
     if ((v = cJSON_GetObjectItem(root, "ha_url")) && cJSON_IsString(v)) {
-        strlcpy(cfg.ha_url, v->valuestring, sizeof(cfg.ha_url));
+        strlcpy(cfg->ha_url, v->valuestring, sizeof(cfg->ha_url));
     }
     if ((v = cJSON_GetObjectItem(root, "ha_token")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.ha_token, v->valuestring, sizeof(cfg.ha_token));
+        strlcpy(cfg->ha_token, v->valuestring, sizeof(cfg->ha_token));
     }
-    cfg.ha_enabled = (cfg.ha_url[0] != '\0' && cfg.ha_token[0] != '\0');
+    cfg->ha_enabled = (cfg->ha_url[0] != '\0' && cfg->ha_token[0] != '\0');
 
     if ((v = cJSON_GetObjectItem(root, "mqtt_uri")) && cJSON_IsString(v)) {
-        strlcpy(cfg.mqtt_uri, v->valuestring, sizeof(cfg.mqtt_uri));
+        strlcpy(cfg->mqtt_uri, v->valuestring, sizeof(cfg->mqtt_uri));
     }
     if ((v = cJSON_GetObjectItem(root, "mqtt_user")) && cJSON_IsString(v)) {
-        strlcpy(cfg.mqtt_user, v->valuestring, sizeof(cfg.mqtt_user));
+        strlcpy(cfg->mqtt_user, v->valuestring, sizeof(cfg->mqtt_user));
     }
     if ((v = cJSON_GetObjectItem(root, "mqtt_pass")) && cJSON_IsString(v) && v->valuestring[0]) {
-        strlcpy(cfg.mqtt_pass, v->valuestring, sizeof(cfg.mqtt_pass));
+        strlcpy(cfg->mqtt_pass, v->valuestring, sizeof(cfg->mqtt_pass));
     }
-    cfg.mqtt_enabled = (cfg.mqtt_uri[0] != '\0');
+    cfg->mqtt_enabled = (cfg->mqtt_uri[0] != '\0');
 
     if ((v = cJSON_GetObjectItem(root, "brightness")) && cJSON_IsNumber(v)) {
         int b = v->valueint;
         if (b < 10) b = 10;
         if (b > 100) b = 100;
-        cfg.brightness = (uint8_t)b;
-        hub_bsp_set_power_policy(cfg.brightness, cfg.dim_timeout_sec);
+        cfg->brightness = (uint8_t)b;
+        if (hub_bsp_lvgl_lock(200)) {
+            hub_bsp_set_power_policy(cfg->brightness, cfg->dim_timeout_sec);
+            hub_bsp_lvgl_unlock();
+        }
     }
 
     cJSON *tks = cJSON_GetObjectItem(root, "tickers");
     if (cJSON_IsArray(tks) && cJSON_GetArraySize(tks) > 0) {
-        memset(cfg.tickers, 0, sizeof(cfg.tickers));
+        memset(cfg->tickers, 0, sizeof(cfg->tickers));
         int cnt = cJSON_GetArraySize(tks);
         if (cnt > HUB_MAX_TICKERS) cnt = HUB_MAX_TICKERS;
         for (int i = 0; i < cnt; ++i) {
@@ -296,31 +367,58 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
             cJSON *sym = cJSON_GetObjectItem(it, "symbol");
             cJSON *lbl = cJSON_GetObjectItem(it, "label");
             if (cJSON_IsString(sym)) {
-                strlcpy(cfg.tickers[i].symbol, sym->valuestring, sizeof(cfg.tickers[i].symbol));
-                strlcpy(cfg.tickers[i].label,
+                strlcpy(cfg->tickers[i].symbol, sym->valuestring, sizeof(cfg->tickers[i].symbol));
+                strlcpy(cfg->tickers[i].label,
                         cJSON_IsString(lbl) ? lbl->valuestring : sym->valuestring,
-                        sizeof(cfg.tickers[i].label));
+                        sizeof(cfg->tickers[i].label));
             }
         }
     }
 
     cJSON_Delete(root);
-    hub_config_save(&cfg);
 
-    if (wifi_changed) {
-        hub_wifi_reconnect();
-    } else {
-        hub_devices_on_network_ready();
-        hub_services_request_all_refresh();
+    esp_err_t save_err = hub_config_save(cfg);
+    bool has_ssid = (cfg->wifi_ssid[0] != '\0');
+    free(cfg);
+
+    if (save_err != ESP_OK) {
+        ESP_LOGE(TAG, "hub_config_save failed: %s", esp_err_to_name(save_err));
+        httpd_resp_send_500(req);
+        return save_err;
     }
 
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    // Immediately sync UI city/ticker labels and queue refresh
+    hub_services_request_all_refresh();
+
+    // Check if we are still in AP-only mode with an SSID now configured -> connect!
+    hub_wifi_status_t wst;
+    hub_wifi_get_status(&wst);
+    bool should_reconnect = wifi_changed || (has_ssid && !wst.connected);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddBoolToObject(resp, "wifi_reconnecting", should_reconnect);
+    cJSON_AddStringToObject(resp, "msg",
+                            should_reconnect
+                            ? "Salvato! Connessione al Wi-Fi in corso (controlla lo schermo per il nuovo IP)."
+                            : "Configurazione salvata in NVS!");
+    esp_err_t send_err = send_json(req, resp);
+
+    if (should_reconnect) {
+        xTaskCreate(delayed_wifi_reconnect_task, "wifi_apply", 3072, NULL, 4, NULL);
+    } else {
+        hub_devices_on_network_ready();
+    }
+    return send_err;
 }
 
 static esp_err_t api_devices_get_handler(httpd_req_t *req)
 {
-    hub_device_t list[HUB_MAX_DEVICES];
+    hub_device_t *list = calloc(HUB_MAX_DEVICES, sizeof(hub_device_t));
+    if (!list) {
+        httpd_resp_send_500(req);
+        return ESP_ERR_NO_MEM;
+    }
     uint8_t n = hub_devices_get_all(list, HUB_MAX_DEVICES);
     cJSON *arr = cJSON_CreateArray();
     for (uint8_t i = 0; i < n; ++i) {
@@ -336,6 +434,7 @@ static esp_err_t api_devices_get_handler(httpd_req_t *req)
         cJSON_AddNumberToObject(o, "level", list[i].level);
         cJSON_AddItemToArray(arr, o);
     }
+    free(list);
     return send_json(req, arr);
 }
 
@@ -371,7 +470,7 @@ static esp_err_t api_devices_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Dispositivo salvato\"}");
 }
 
 static esp_err_t api_devices_delete_handler(httpd_req_t *req)
@@ -405,52 +504,58 @@ static esp_err_t api_devices_toggle_handler(httpd_req_t *req)
 
 static esp_err_t api_thread_pair_handler(httpd_req_t *req)
 {
-    hub_thread_br_open_commissioning("J01NME", 180);
+    esp_err_t err = hub_thread_br_open_commissioning("J01NME", 180);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true,\"pskd\":\"J01NME\",\"timeout\":180}");
+    if (err == ESP_OK) {
+        return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Pairing aperto 180s (PSKd: J01NME)\"}");
+    }
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Avvia prima Thread (richiede Wi-Fi STA)\"}");
 }
 
 static esp_err_t api_thread_toggle_handler(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
-    hub_thread_br_set_enabled(!st.thread_enabled);
+    if (!st.stack_started) {
+        hub_thread_br_init();
+        hub_thread_br_set_enabled(true);
+    } else {
+        hub_thread_br_set_enabled(!st.thread_enabled);
+    }
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Stato Thread aggiornato\"}");
 }
 
 static esp_err_t api_thread_form_handler(httpd_req_t *req)
 {
     hub_thread_br_form_new_network();
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Nuova rete Thread creata\"}");
 }
 
 static esp_err_t api_refresh_handler(httpd_req_t *req)
 {
     hub_services_request_all_refresh();
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Aggiornamento richiesto\"}");
 }
 
 static esp_err_t api_reboot_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_sendstr(req, "{\"ok\":true}");
-    vTaskDelay(pdMS_TO_TICKS(300));
-    esp_restart();
-    return ESP_OK;
+    esp_err_t err = httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Riavvio in corso...\"}");
+    xTaskCreate(delayed_reboot_task, "reboot_tsk", 2048, NULL, 4, NULL);
+    return err;
 }
 
 /* ---------- Home Assistant OTBR-Compatible REST Endpoints ---------- */
 
 static esp_err_t otbr_node_state_get(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
     char out[32];
     snprintf(out, sizeof(out), "\"%s\"", st.role);
-    // Lowercase as expected by Home Assistant python-otbr-api ("leader", "router", "disabled", ...)
     for (char *p = out; *p; ++p) {
         if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
     }
@@ -474,7 +579,7 @@ static esp_err_t otbr_node_state_put(httpd_req_t *req)
 
 static esp_err_t otbr_node_ba_id_get(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
     char out[48];
     snprintf(out, sizeof(out), "\"%s\"", st.ba_id_hex);
@@ -484,7 +589,7 @@ static esp_err_t otbr_node_ba_id_get(httpd_req_t *req)
 
 static esp_err_t otbr_node_ext_addr_get(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
     char out[32];
     snprintf(out, sizeof(out), "\"%s\"", st.ext_addr_hex);
@@ -494,7 +599,7 @@ static esp_err_t otbr_node_ext_addr_get(httpd_req_t *req)
 
 static esp_err_t otbr_node_rloc16_get(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
     char out[16];
     snprintf(out, sizeof(out), "%u", st.rloc16);
@@ -504,7 +609,7 @@ static esp_err_t otbr_node_rloc16_get(httpd_req_t *req)
 
 static esp_err_t otbr_dataset_active_get(httpd_req_t *req)
 {
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
     if (st.dataset_tlv_hex[0] == '\0') {
         httpd_resp_set_status(req, "204 No Content");

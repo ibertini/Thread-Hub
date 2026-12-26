@@ -202,7 +202,7 @@ esp_err_t hub_wifi_init(hub_wifi_event_cb_t on_connection_change)
         strlcpy((char *)sta_cfg.sta.ssid, cfg.wifi_ssid, sizeof(sta_cfg.sta.ssid));
         strlcpy((char *)sta_cfg.sta.password, cfg.wifi_pass, sizeof(sta_cfg.sta.password));
         sta_cfg.sta.threshold.authmode =
-            (cfg.wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+            (cfg.wifi_pass[0] != '\0') ? WIFI_AUTH_WPA_WPA2_PSK : WIFI_AUTH_OPEN;
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
 
@@ -227,7 +227,7 @@ esp_err_t hub_wifi_init(hub_wifi_event_cb_t on_connection_change)
 
 esp_err_t hub_wifi_reconnect(void)
 {
-    hub_config_t cfg;
+    static hub_config_t cfg;
     hub_config_get(&cfg);
     apply_timezone(cfg.timezone);
 
@@ -239,20 +239,28 @@ esp_err_t hub_wifi_reconnect(void)
     strlcpy((char *)sta_cfg.sta.ssid, cfg.wifi_ssid, sizeof(sta_cfg.sta.ssid));
     strlcpy((char *)sta_cfg.sta.password, cfg.wifi_pass, sizeof(sta_cfg.sta.password));
     sta_cfg.sta.threshold.authmode =
-        (cfg.wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        (cfg.wifi_pass[0] != '\0') ? WIFI_AUTH_WPA_WPA2_PSK : WIFI_AUTH_OPEN;
+    sta_cfg.sta.pmf_cfg.capable = true;
+    sta_cfg.sta.pmf_cfg.required = false;
 
     if (s_lock && xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
         strlcpy(s_status.ssid, cfg.wifi_ssid, sizeof(s_status.ssid));
+        s_status.connected = false;
         s_status.ap_active = false;
+        s_status.ip_str[0] = '\0';
         xSemaphoreGive(s_lock);
     }
 
     s_retry_count = 0;
-    esp_wifi_disconnect();
+    (void)esp_wifi_stop();
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
-    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_MIN_MODEM));
-    return esp_wifi_connect();
+    esp_err_t err = esp_wifi_start();
+    if (err == ESP_OK) {
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_MIN_MODEM));
+    }
+    ESP_LOGI(TAG, "Reconnecting Wi-Fi STA to '%s' (err=%s)", cfg.wifi_ssid, esp_err_to_name(err));
+    return err;
 }
 
 esp_err_t hub_wifi_start_setup_ap(void)

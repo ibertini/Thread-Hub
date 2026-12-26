@@ -155,10 +155,57 @@ static esp_err_t https_get_json(const char *url, char *buf, size_t buf_size, int
     return ESP_OK;
 }
 
+static void geocode_city_if_needed(hub_config_t *cfg, char *buf, size_t buf_size)
+{
+    if ((cfg->weather_lat[0] != '\0' && cfg->weather_lon[0] != '\0') || cfg->weather_city[0] == '\0') {
+        return;
+    }
+    char enc_city[64];
+    url_encode_symbol(cfg->weather_city, enc_city, sizeof(enc_city));
+    char url[192];
+    snprintf(url, sizeof(url),
+             "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=1&language=it&format=json",
+             enc_city);
+
+    int status = 0;
+    if (https_get_json(url, buf, buf_size, &status) != ESP_OK) {
+        ESP_LOGW(TAG, "Geocoding failed for '%s' (HTTP %d)", cfg->weather_city, status);
+        return;
+    }
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) {
+        return;
+    }
+    cJSON *results = cJSON_GetObjectItem(root, "results");
+    cJSON *r0 = cJSON_IsArray(results) ? cJSON_GetArrayItem(results, 0) : NULL;
+    if (cJSON_IsObject(r0)) {
+        cJSON *lat = cJSON_GetObjectItem(r0, "latitude");
+        cJSON *lon = cJSON_GetObjectItem(r0, "longitude");
+        cJSON *name = cJSON_GetObjectItem(r0, "name");
+        if (cJSON_IsNumber(lat) && cJSON_IsNumber(lon)) {
+            snprintf(cfg->weather_lat, sizeof(cfg->weather_lat), "%.4f", lat->valuedouble);
+            snprintf(cfg->weather_lon, sizeof(cfg->weather_lon), "%.4f", lon->valuedouble);
+            if (cJSON_IsString(name) && name->valuestring[0]) {
+                strlcpy(cfg->weather_city, name->valuestring, sizeof(cfg->weather_city));
+            }
+            (void)hub_config_save(cfg);
+            ESP_LOGI(TAG, "Geocoded '%s' -> lat=%s lon=%s",
+                     cfg->weather_city, cfg->weather_lat, cfg->weather_lon);
+        }
+    }
+    cJSON_Delete(root);
+}
+
 static void fetch_weather(char *buf, size_t buf_size)
 {
     hub_config_t cfg;
     hub_config_get(&cfg);
+    geocode_city_if_needed(&cfg, buf, buf_size);
+
+    if (cfg.weather_lat[0] == '\0' || cfg.weather_lon[0] == '\0') {
+        strlcpy(cfg.weather_lat, CONFIG_HUB_WEATHER_LAT, sizeof(cfg.weather_lat));
+        strlcpy(cfg.weather_lon, CONFIG_HUB_WEATHER_LON, sizeof(cfg.weather_lon));
+    }
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
         s_weather.fetching = true;
@@ -507,6 +554,22 @@ void hub_services_request_markets_refresh(void)
 
 void hub_services_request_all_refresh(void)
 {
+    hub_config_t cfg;
+    hub_config_get(&cfg);
+    if (s_lock && xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (cfg.weather_city[0] != '\0') {
+            strlcpy(s_weather.city, cfg.weather_city, sizeof(s_weather.city));
+        }
+        for (int i = 0; i < HUB_MAX_TICKERS; ++i) {
+            if (cfg.tickers[i].symbol[0] != '\0') {
+                strlcpy(s_markets.items[i].symbol, cfg.tickers[i].symbol, sizeof(s_markets.items[i].symbol));
+                strlcpy(s_markets.items[i].label,
+                        cfg.tickers[i].label[0] ? cfg.tickers[i].label : cfg.tickers[i].symbol,
+                        sizeof(s_markets.items[i].label));
+            }
+        }
+        xSemaphoreGive(s_lock);
+    }
     if (s_events) {
         xEventGroupSetBits(s_events, EVT_REFRESH_WEATHER | EVT_REFRESH_MARKETS);
     }
