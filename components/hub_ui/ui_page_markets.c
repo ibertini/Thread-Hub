@@ -146,7 +146,7 @@ void ui_page_markets_create(lv_obj_t *parent)
 
 void ui_page_markets_update(void)
 {
-    hub_markets_data_t mkt;
+    static hub_markets_data_t mkt;
     hub_services_get_markets(&mkt);
 
     if (s_hdr_status) {

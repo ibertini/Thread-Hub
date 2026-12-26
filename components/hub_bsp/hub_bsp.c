@@ -47,23 +47,16 @@ static void touch_activity_cb(lv_event_t *event)
     hub_bsp_notify_activity();
 }
 
-static void power_policy_task(void *arg)
+void hub_bsp_tick_1s(void)
 {
-    (void)arg;
-    while (true) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-        if (s_dim_timeout_sec == 0 || !s_panel_io) {
-            continue;
-        }
-        int64_t idle_sec = (esp_timer_get_time() - s_last_activity_us) / 1000000LL;
-        if (!s_is_dimmed && idle_sec >= s_dim_timeout_sec) {
-            s_is_dimmed = true;
-            uint8_t dim_level = s_active_brightness > 25 ? 18 : 8;
-            if (hub_bsp_lvgl_lock(200)) {
-                (void)hub_bsp_set_brightness(dim_level);
-                hub_bsp_lvgl_unlock();
-            }
-        }
+    if (s_dim_timeout_sec == 0 || !s_panel_io) {
+        return;
+    }
+    int64_t idle_sec = (esp_timer_get_time() - s_last_activity_us) / 1000000LL;
+    if (!s_is_dimmed && idle_sec >= s_dim_timeout_sec) {
+        s_is_dimmed = true;
+        uint8_t dim_level = s_active_brightness > 25 ? 18 : 8;
+        (void)hub_bsp_set_brightness(dim_level);
     }
 }
 
@@ -248,14 +241,21 @@ esp_err_t hub_bsp_init(uint8_t initial_brightness)
     s_active_brightness = (initial_brightness >= 10 && initial_brightness <= 100) ? initial_brightness : 85;
     s_last_activity_us = esp_timer_get_time();
 
-    // 1. Initialize AXP2101 Power Management Unit first (provides ALDO3 for AMOLED)
-    ESP_RETURN_ON_ERROR(esp_board_device_init("axp2101_power_manager"), TAG, "Init AXP2101 failed");
+    // 1. Initialize LVGL adapter first (matches Waveshare example_display.c order)
+    esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+    adapter_cfg.task_stack_size = 8192;
+    adapter_cfg.task_priority = 5;
+    ESP_RETURN_ON_ERROR(esp_lv_adapter_init(&adapter_cfg), TAG, "Init LVGL adapter failed");
+
+    // 2. Initialize CO5300/SH8601 AMOLED (auto-initializes AXP2101 PMU dependency)
+    ESP_RETURN_ON_ERROR(esp_board_device_init("display_lcd"), TAG, "Init AMOLED display failed");
+
     void *pmu_handle = NULL;
     if (esp_board_device_get_handle("axp2101_power_manager", &pmu_handle) == ESP_OK) {
         s_pmu = (i2c_master_dev_handle_t)pmu_handle;
     }
 
-    // 2. Initialize PCF85063A hardware RTC (non-fatal if absent)
+    // 3. Initialize PCF85063A hardware RTC (non-fatal if absent)
     if (esp_board_device_init("rtc_pcf85063a") == ESP_OK) {
         void *rtc_handle = NULL;
         if (esp_board_device_get_handle("rtc_pcf85063a", &rtc_handle) == ESP_OK) {
@@ -265,14 +265,6 @@ esp_err_t hub_bsp_init(uint8_t initial_brightness)
         ESP_LOGW(TAG, "PCF85063A RTC init skipped/unavailable");
     }
 
-    // 3. Initialize LVGL adapter
-    esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
-    adapter_cfg.task_stack_size = 6144;
-    adapter_cfg.task_priority = 5;
-    ESP_RETURN_ON_ERROR(esp_lv_adapter_init(&adapter_cfg), TAG, "Init LVGL adapter failed");
-
-    // 4. Initialize CO5300/SH8601 480x480 QSPI AMOLED panel
-    ESP_RETURN_ON_ERROR(esp_board_device_init("display_lcd"), TAG, "Init AMOLED display failed");
     void *lcd_handle = NULL;
     void *lcd_cfg = NULL;
     ESP_RETURN_ON_ERROR(esp_board_device_get_handle("display_lcd", &lcd_handle), TAG, "Get LCD handle failed");
@@ -281,8 +273,8 @@ esp_err_t hub_bsp_init(uint8_t initial_brightness)
     const dev_display_lcd_handles_t *lcd = (const dev_display_lcd_handles_t *)lcd_handle;
     const dev_display_lcd_config_t *geometry = (const dev_display_lcd_config_t *)lcd_cfg;
 
-    /* Use 40-line partial buffer (480*40*2 = 38.4 KB) to preserve ESP32-C6 SRAM
-       for concurrent Wi-Fi 6 + OpenThread Border Router + HTTPS TLS sessions. */
+    /* 24-line partial buffer (480*24*2 = 23 KB) preserves ESP32-C6 internal SRAM
+       for Wi-Fi 6 + OpenThread Border Router + HTTPS TLS while keeping smooth UI updates. */
     const esp_lv_adapter_display_config_t display_cfg = {
         .panel = lcd->panel_handle,
         .panel_io = lcd->io_handle,
@@ -291,7 +283,7 @@ esp_err_t hub_bsp_init(uint8_t initial_brightness)
             .rotation = ESP_LV_ADAPTER_ROTATE_0,
             .hor_res = geometry->lcd_width,
             .ver_res = geometry->lcd_height,
-            .buffer_height = 40,
+            .buffer_height = 24,
             .use_psram = false,
             .enable_ppa_accel = false,
             .require_double_buffer = false,
@@ -303,22 +295,26 @@ esp_err_t hub_bsp_init(uint8_t initial_brightness)
     ESP_RETURN_ON_FALSE(s_display != NULL, ESP_FAIL, TAG, "Register LVGL display failed");
     lv_display_add_event_cb(s_display, amoled_align_area_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
-    // 5. Initialize CST9220/CST9217 capacitive touch controller
-    ESP_RETURN_ON_ERROR(esp_board_device_init("lcd_touch"), TAG, "Init CST9220 touch failed");
-    void *touch_handle = NULL;
-    ESP_RETURN_ON_ERROR(esp_board_device_get_handle("lcd_touch", &touch_handle), TAG, "Get touch handle failed");
-    const dev_lcd_touch_handles_t *touch = (const dev_lcd_touch_handles_t *)touch_handle;
-    const esp_lv_adapter_touch_config_t touch_cfg =
-        ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(s_display, touch->touch_handle);
-    lv_indev_t *indev = esp_lv_adapter_register_touch(&touch_cfg);
-    ESP_RETURN_ON_FALSE(indev != NULL, ESP_FAIL, TAG, "Register LVGL touch failed");
-    lv_indev_add_event_cb(indev, touch_activity_cb, LV_EVENT_PRESSED, NULL);
+    // 4. Initialize CST9220/CST9217 capacitive touch controller (non-fatal fallback if probe fails)
+    if (esp_board_device_init("lcd_touch") == ESP_OK) {
+        void *touch_handle = NULL;
+        if (esp_board_device_get_handle("lcd_touch", &touch_handle) == ESP_OK && touch_handle) {
+            const dev_lcd_touch_handles_t *touch = (const dev_lcd_touch_handles_t *)touch_handle;
+            const esp_lv_adapter_touch_config_t touch_cfg =
+                ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(s_display, touch->touch_handle);
+            lv_indev_t *indev = esp_lv_adapter_register_touch(&touch_cfg);
+            if (indev) {
+                lv_indev_add_event_cb(indev, touch_activity_cb, LV_EVENT_PRESSED, NULL);
+            }
+        }
+    } else {
+        ESP_LOGW(TAG, "CST9220 touch init failed; continuing display-only");
+    }
 
     s_panel_io = lcd->io_handle;
     ESP_RETURN_ON_ERROR(hub_bsp_set_brightness(s_active_brightness), TAG, "Set initial brightness failed");
     ESP_RETURN_ON_ERROR(esp_lv_adapter_start(), TAG, "Start LVGL adapter failed");
 
-    xTaskCreate(power_policy_task, "bsp_pwr", 2560, NULL, 2, NULL);
     ESP_LOGI(TAG, "ESP32-C6-Touch-AMOLED-2.16 BSP ready (%ux%u)", geometry->lcd_width, geometry->lcd_height);
     return ESP_OK;
 }

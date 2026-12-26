@@ -153,7 +153,11 @@ void ui_page_settings_create(lv_obj_t *parent)
 
 void ui_page_settings_update(void)
 {
-    hub_wifi_status_t wifi;
+    static hub_wifi_status_t wifi;
+    static hub_config_t cfg;
+    static hub_devices_summary_t sum;
+    static hub_power_info_t pwr;
+
     hub_wifi_get_status(&wifi);
     if (s_wifi_info) {
         if (wifi.connected) {
@@ -165,9 +169,7 @@ void ui_page_settings_update(void)
         }
     }
 
-    hub_config_t cfg;
     hub_config_get(&cfg);
-    hub_devices_summary_t sum;
     hub_devices_get_summary(&sum);
     if (s_bridge_info) {
         lv_label_set_text_fmt(s_bridge_info, "MQTT: %s  ·  Home Assistant: %s",
@@ -175,7 +177,6 @@ void ui_page_settings_update(void)
                               cfg.ha_enabled ? (sum.ha_reachable ? "OK" : "CONFIG.") : "OFF");
     }
 
-    hub_power_info_t pwr;
     (void)hub_bsp_get_power_info(&pwr);
     uint32_t heap_kb = esp_get_free_heap_size() / 1024U;
     uint32_t up_min = (uint32_t)(esp_timer_get_time() / 60000000LL);

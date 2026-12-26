@@ -179,7 +179,7 @@ void ui_page_weather_create(lv_obj_t *parent)
 
 void ui_page_weather_update(void)
 {
-    hub_weather_data_t wx;
+    static hub_weather_data_t wx;
     hub_services_get_weather(&wx);
 
     if (s_city_lbl) {

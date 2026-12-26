@@ -144,6 +144,10 @@ static void tileview_changed_cb(lv_event_t *e)
 
 static void update_top_bar(void)
 {
+    static hub_wifi_status_t wifi;
+    static hub_thread_status_t thr;
+    static hub_power_info_t pwr;
+
     time_t now = 0;
     time(&now);
     struct tm tm_val = {0};
@@ -156,7 +160,6 @@ static void update_top_bar(void)
         }
     }
 
-    hub_wifi_status_t wifi;
     hub_wifi_get_status(&wifi);
     if (s_top_wifi) {
         if (wifi.connected) {
@@ -168,7 +171,6 @@ static void update_top_bar(void)
         }
     }
 
-    hub_thread_status_t thr;
     hub_thread_br_get_status(&thr);
     if (s_top_tbr_dot) {
         bool healthy = (strcmp(thr.role, "Leader") == 0 || strcmp(thr.role, "Router") == 0);
@@ -176,7 +178,6 @@ static void update_top_bar(void)
         lv_obj_set_style_text_color(s_top_tbr_dot, col, 0);
     }
 
-    hub_power_info_t pwr;
     if (s_top_pwr && hub_bsp_get_power_info(&pwr) == ESP_OK) {
         if (pwr.battery_present) {
             lv_label_set_text_fmt(s_top_pwr, "%s%u%%", pwr.charging ? LV_SYMBOL_CHARGE " " : "", pwr.battery_pct);
@@ -191,6 +192,7 @@ static void update_top_bar(void)
 static void ui_refresh_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
+    hub_bsp_tick_1s();
     update_top_bar();
 
     // Always refresh the currently visible page; refresh home lightly too

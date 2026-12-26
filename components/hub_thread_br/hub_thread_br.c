@@ -6,6 +6,7 @@
 #include "esp_coexist.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_openthread.h"
 #include "esp_openthread_border_router.h"
 #include "esp_openthread_lock.h"
@@ -138,6 +139,12 @@ esp_err_t hub_thread_br_init(void)
         },
     };
 
+    size_t free_heap = esp_get_free_heap_size();
+    if (free_heap < 36 * 1024) {
+        ESP_LOGE(TAG, "Insufficient free SRAM (%u B) to start OpenThread", (unsigned)free_heap);
+        return ESP_ERR_NO_MEM;
+    }
+
     ESP_RETURN_ON_ERROR(esp_openthread_start(&config), TAG, "esp_openthread_start failed");
     s_stack_started = true;
 
@@ -159,14 +166,18 @@ esp_err_t hub_thread_br_init(void)
         }
     }
 
-    ESP_LOGI(TAG, "Native OpenThread stack initialized on ESP32-C6");
+    ESP_LOGI(TAG, "Native OpenThread stack initialized on ESP32-C6 (free SRAM=%lu KB)",
+             (unsigned long)(esp_get_free_heap_size() / 1024));
     return ESP_OK;
 }
 
 esp_err_t hub_thread_br_on_wifi_connected(void)
 {
     if (!s_stack_started) {
-        return ESP_ERR_INVALID_STATE;
+        esp_err_t init_err = hub_thread_br_init();
+        if (init_err != ESP_OK) {
+            return init_err;
+        }
     }
     if (s_br_initialized) {
         return ESP_OK;

@@ -57,6 +57,11 @@ void hub_bsp_notify_activity(void);
 void hub_bsp_set_power_policy(uint8_t active_brightness, uint16_t dim_timeout_sec);
 
 /**
+ * @brief Periodic 1-second hook (called from LVGL timer) to apply AMOLED auto-dim safely.
+ */
+void hub_bsp_tick_1s(void);
+
+/**
  * @brief Read current power / battery status from AXP2101 PMU.
  */
 esp_err_t hub_bsp_get_power_info(hub_power_info_t *out);

@@ -198,6 +198,11 @@ void ui_page_home_update(void)
     static const char *const k_wday[] = {"Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"};
     static const char *const k_mon[] = {"Gen", "Feb", "Mar", "Apr", "Mag", "Giu",
                                         "Lug", "Ago", "Set", "Ott", "Nov", "Dic"};
+    static hub_wifi_status_t wifi;
+    static hub_thread_status_t thr;
+    static hub_weather_data_t wx;
+    static hub_markets_data_t mkt;
+    static hub_devices_summary_t sum;
 
     time_t now = 0;
     time(&now);
@@ -209,18 +214,16 @@ void ui_page_home_update(void)
             lv_label_set_text_fmt(s_date_lbl, "%s %d %s %04d",
                                   k_wday[t.tm_wday % 7], t.tm_mday, k_mon[t.tm_mon % 12], t.tm_year + 1900);
         } else {
-            hub_wifi_status_t wifi;
             hub_wifi_get_status(&wifi);
             lv_label_set_text(s_clock_lbl, "--:--");
             if (wifi.ap_active && !wifi.connected) {
-                lv_label_set_text(s_date_lbl, "Setup AP: 192.168.4.1");
+                lv_label_set_text_fmt(s_date_lbl, "AP: %s (192.168.4.1)", wifi.ap_ssid);
             } else {
                 lv_label_set_text(s_date_lbl, "Sincronizzazione ora...");
             }
         }
     }
 
-    hub_thread_status_t thr;
     hub_thread_br_get_status(&thr);
     if (s_tbr_pill_lbl && s_tbr_pill) {
         bool ok = (strcmp(thr.role, "Leader") == 0 || strcmp(thr.role, "Router") == 0);
@@ -229,7 +232,6 @@ void ui_page_home_update(void)
         lv_obj_set_style_bg_color(s_tbr_pill, ok ? lv_color_hex(0x0D2B24) : lv_color_hex(0x2B210B), 0);
     }
 
-    hub_weather_data_t wx;
     hub_services_get_weather(&wx);
     if (s_wx_city && s_wx_temp && s_wx_desc) {
         lv_label_set_text_fmt(s_wx_city, "%s", wx.city[0] ? wx.city : "METEO");
@@ -242,7 +244,6 @@ void ui_page_home_update(void)
         }
     }
 
-    hub_markets_data_t mkt;
     hub_services_get_markets(&mkt);
     if (s_mkt_l1 && s_mkt_l2) {
         if (mkt.items[0].valid) {
@@ -255,7 +256,6 @@ void ui_page_home_update(void)
         }
     }
 
-    hub_devices_summary_t sum;
     hub_devices_get_summary(&sum);
     if (s_dev_summary) {
         lv_label_set_text_fmt(s_dev_summary, "%u/%u accesi", sum.active_count, sum.device_count);

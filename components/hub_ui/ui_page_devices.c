@@ -292,7 +292,7 @@ void ui_page_devices_create(lv_obj_t *parent)
 
 void ui_page_devices_update(void)
 {
-    hub_device_t latest[HUB_MAX_DEVICES];
+    static hub_device_t latest[HUB_MAX_DEVICES];
     uint8_t n = hub_devices_get_all(latest, HUB_MAX_DEVICES);
     if (n != s_cached_count || memcmp(latest, s_cached, n * sizeof(hub_device_t)) != 0) {
         rebuild_device_cards();

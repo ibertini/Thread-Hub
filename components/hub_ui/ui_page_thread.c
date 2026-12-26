@@ -27,11 +27,24 @@ static void pair_btn_cb(lv_event_t *e)
 static void toggle_btn_cb(lv_event_t *e)
 {
     (void)e;
-    hub_thread_status_t st;
+    static hub_thread_status_t st;
     hub_thread_br_get_status(&st);
-    hub_thread_br_set_enabled(!st.thread_enabled);
-    if (s_action_msg) {
-        lv_label_set_text(s_action_msg, st.thread_enabled ? "Thread in arresto..." : "Avvio Thread mesh...");
+    if (!st.stack_started) {
+        if (hub_thread_br_init() != ESP_OK) {
+            if (s_action_msg) {
+                lv_label_set_text(s_action_msg, "Connetti Wi-Fi prima di avviare Thread");
+            }
+            return;
+        }
+        hub_thread_br_set_enabled(true);
+        if (s_action_msg) {
+            lv_label_set_text(s_action_msg, "Avvio Thread mesh...");
+        }
+    } else {
+        hub_thread_br_set_enabled(!st.thread_enabled);
+        if (s_action_msg) {
+            lv_label_set_text(s_action_msg, st.thread_enabled ? "Thread in arresto..." : "Avvio Thread mesh...");
+        }
     }
     ui_page_thread_update();
 }
@@ -39,9 +52,12 @@ static void toggle_btn_cb(lv_event_t *e)
 static void form_btn_cb(lv_event_t *e)
 {
     (void)e;
-    hub_thread_br_form_new_network();
-    if (s_action_msg) {
-        lv_label_set_text(s_action_msg, "Nuova rete Thread creata!");
+    if (hub_thread_br_form_new_network() == ESP_OK) {
+        if (s_action_msg) {
+            lv_label_set_text(s_action_msg, "Nuova rete Thread creata!");
+        }
+    } else if (s_action_msg) {
+        lv_label_set_text(s_action_msg, "Avvia prima Thread");
     }
     ui_page_thread_update();
 }
@@ -154,7 +170,8 @@ void ui_page_thread_create(lv_obj_t *parent)
 
 void ui_page_thread_update(void)
 {
-    hub_thread_status_t thr;
+    static hub_thread_status_t thr;
+    static hub_wifi_status_t wifi;
     hub_thread_br_get_status(&thr);
 
     bool ok = (strcmp(thr.role, "Leader") == 0 || strcmp(thr.role, "Router") == 0);
@@ -171,7 +188,6 @@ void ui_page_thread_update(void)
         lv_label_set_text(s_toggle_lbl, thr.thread_enabled ? "Ferma Thread" : "Avvia Thread");
     }
 
-    hub_wifi_status_t wifi;
     hub_wifi_get_status(&wifi);
     if (s_portal_lbl) {
         if (wifi.connected) {
