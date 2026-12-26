@@ -178,9 +178,9 @@ void ui_page_thread_update(void)
     lv_label_set_text(s_role_lbl, thr.role);
     lv_obj_set_style_text_color(s_role_lbl, ok ? UI_COL_ACCENT : (thr.thread_enabled ? UI_COL_AMBER : UI_COL_MUTED), 0);
 
-    lv_label_set_text_fmt(s_net_lbl, "%s  ·  Ch %u  ·  PAN 0x%04X",
+    lv_label_set_text_fmt(s_net_lbl, "%s  •  Ch %u  •  PAN 0x%04X",
                           thr.network_name[0] ? thr.network_name : "---", thr.channel, thr.pan_id);
-    lv_label_set_text_fmt(s_mesh_lbl, "NAT64: %s  ·  Vicini: %u  ·  Figli: %u",
+    lv_label_set_text_fmt(s_mesh_lbl, "NAT64: %s  •  Vicini: %u  •  Figli: %u",
                           thr.nat64_active ? "ATTIVO" : "OFF", thr.neighbor_count, thr.child_count);
     lv_label_set_text_fmt(s_ipv6_lbl, "IPv6: %s", thr.mesh_local_ip[0] ? thr.mesh_local_ip : "--");
 

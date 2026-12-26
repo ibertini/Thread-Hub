@@ -102,7 +102,7 @@ void ui_page_settings_create(lv_obj_t *parent)
     lv_obj_align(s_wifi_info, LV_ALIGN_LEFT_MID, 0, 4);
 
     s_bridge_info = lv_label_create(net_card);
-    lv_label_set_text(s_bridge_info, "MQTT: OFF  ·  Home Assistant: OFF");
+    lv_label_set_text(s_bridge_info, "MQTT: OFF  •  Home Assistant: OFF");
     lv_obj_set_style_text_font(s_bridge_info, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_bridge_info, UI_COL_MUTED, 0);
     lv_obj_align(s_bridge_info, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -114,13 +114,13 @@ void ui_page_settings_create(lv_obj_t *parent)
     lv_obj_remove_flag(hw_card, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *ht = lv_label_create(hw_card);
-    lv_label_set_text(ht, "HARDWARE ESP32-C6 · AXP2101");
+    lv_label_set_text(ht, "HARDWARE ESP32-C6 • AXP2101");
     lv_obj_set_style_text_font(ht, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ht, UI_COL_AMBER, 0);
     lv_obj_align(ht, LV_ALIGN_TOP_LEFT, 0, 0);
 
     s_hw_info = lv_label_create(hw_card);
-    lv_label_set_text(s_hw_info, "Heap: -- KB  ·  Uptime: 0m");
+    lv_label_set_text(s_hw_info, "Heap: -- KB  •  Uptime: 0m");
     lv_obj_set_style_text_font(s_hw_info, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_hw_info, UI_COL_TEXT, 0);
     lv_obj_align(s_hw_info, LV_ALIGN_BOTTOM_LEFT, 0, -4);
@@ -161,7 +161,7 @@ void ui_page_settings_update(void)
     hub_wifi_get_status(&wifi);
     if (s_wifi_info) {
         if (wifi.connected) {
-            lv_label_set_text_fmt(s_wifi_info, "%s · %s (%d dBm)", wifi.ssid, wifi.ip_str, wifi.rssi);
+            lv_label_set_text_fmt(s_wifi_info, "%s • %s (%d dBm)", wifi.ssid, wifi.ip_str, wifi.rssi);
         } else if (wifi.ap_active) {
             lv_label_set_text_fmt(s_wifi_info, "AP attivo: %s (192.168.4.1)", wifi.ap_ssid);
         } else {
@@ -172,7 +172,7 @@ void ui_page_settings_update(void)
     hub_config_get(&cfg);
     hub_devices_get_summary(&sum);
     if (s_bridge_info) {
-        lv_label_set_text_fmt(s_bridge_info, "MQTT: %s  ·  Home Assistant: %s",
+        lv_label_set_text_fmt(s_bridge_info, "MQTT: %s  •  Home Assistant: %s",
                               sum.mqtt_connected ? "CONNESSO" : (cfg.mqtt_enabled ? "ATTESA" : "OFF"),
                               cfg.ha_enabled ? (sum.ha_reachable ? "OK" : "CONFIG.") : "OFF");
     }
@@ -182,10 +182,10 @@ void ui_page_settings_update(void)
     uint32_t up_min = (uint32_t)(esp_timer_get_time() / 60000000LL);
     if (s_hw_info) {
         if (pwr.battery_present) {
-            lv_label_set_text_fmt(s_hw_info, "Batt %u%% (%umV) · SRAM %luKB · Up %lum",
+            lv_label_set_text_fmt(s_hw_info, "Batt %u%% (%umV) • SRAM %luKB • Up %lum",
                                   pwr.battery_pct, pwr.battery_mv, (unsigned long)heap_kb, (unsigned long)up_min);
         } else {
-            lv_label_set_text_fmt(s_hw_info, "USB 5V · SRAM %lu KB · Uptime %lu min",
+            lv_label_set_text_fmt(s_hw_info, "USB 5V • SRAM %lu KB • Uptime %lu min",
                                   (unsigned long)heap_kb, (unsigned long)up_min);
         }
     }

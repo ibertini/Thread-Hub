@@ -227,7 +227,7 @@ void ui_page_home_update(void)
     hub_thread_br_get_status(&thr);
     if (s_tbr_pill_lbl && s_tbr_pill) {
         bool ok = (strcmp(thr.role, "Leader") == 0 || strcmp(thr.role, "Router") == 0);
-        lv_label_set_text_fmt(s_tbr_pill_lbl, "%s · Ch %u", thr.role, thr.channel);
+        lv_label_set_text_fmt(s_tbr_pill_lbl, "%s • Ch %u", thr.role, thr.channel);
         lv_obj_set_style_text_color(s_tbr_pill_lbl, ok ? UI_COL_ACCENT : UI_COL_AMBER, 0);
         lv_obj_set_style_bg_color(s_tbr_pill, ok ? lv_color_hex(0x0D2B24) : lv_color_hex(0x2B210B), 0);
     }
@@ -237,7 +237,7 @@ void ui_page_home_update(void)
         lv_label_set_text_fmt(s_wx_city, "%s", wx.city[0] ? wx.city : "METEO");
         if (wx.valid) {
             lv_label_set_text_fmt(s_wx_temp, "%.1f°C", wx.temp_c);
-            lv_label_set_text_fmt(s_wx_desc, "%s · %d%%", hub_weather_code_to_it(wx.weather_code), wx.humidity_pct);
+            lv_label_set_text_fmt(s_wx_desc, "%s • %d%%", hub_weather_code_to_it(wx.weather_code), wx.humidity_pct);
         } else {
             lv_label_set_text(s_wx_temp, "--.-°C");
             lv_label_set_text(s_wx_desc, wx.fetching ? "Aggiornamento..." : "Tocca per meteo");

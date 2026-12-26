@@ -170,13 +170,13 @@ static void rebuild_device_cards(void)
         lv_obj_t *val = lv_label_create(card);
         lv_obj_set_style_text_font(val, &lv_font_montserrat_14, 0);
         if (d->type == HUB_DEV_SENSOR) {
-            lv_label_set_text_fmt(val, "%.1f°C · %.0f%%", d->metric_a, d->metric_b);
+            lv_label_set_text_fmt(val, "%.1f°C • %.0f%%", d->metric_a, d->metric_b);
             lv_obj_set_style_text_color(val, UI_COL_CYAN, 0);
         } else if (d->type == HUB_DEV_THERMOSTAT) {
-            lv_label_set_text_fmt(val, "%s · %.1f°C", is_on ? "ON" : "OFF", d->level / 10.0f);
+            lv_label_set_text_fmt(val, "%s • %.1f°C", is_on ? "ON" : "OFF", d->level / 10.0f);
             lv_obj_set_style_text_color(val, is_on ? UI_COL_AMBER : UI_COL_MUTED, 0);
         } else if (d->type == HUB_DEV_DIMMER) {
-            lv_label_set_text_fmt(val, "%s · %d%%", is_on ? "ON" : "OFF", d->level);
+            lv_label_set_text_fmt(val, "%s • %d%%", is_on ? "ON" : "OFF", d->level);
             lv_obj_set_style_text_color(val, is_on ? UI_COL_ACCENT : UI_COL_MUTED, 0);
         } else {
             lv_label_set_text(val, is_on ? "ACCESO" : "SPENTO");

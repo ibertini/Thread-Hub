@@ -48,7 +48,7 @@ void ui_page_markets_create(lv_obj_t *parent)
     lv_obj_set_size(hdr, 460, 32);
 
     s_hdr_status = lv_label_create(hdr);
-    lv_label_set_text(s_hdr_status, "Indici Principali · Yahoo Finance");
+    lv_label_set_text(s_hdr_status, "Indici Principali • Yahoo Finance");
     lv_obj_set_style_text_font(s_hdr_status, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_hdr_status, UI_COL_MUTED, 0);
     lv_obj_align(s_hdr_status, LV_ALIGN_LEFT_MID, 2, 0);
